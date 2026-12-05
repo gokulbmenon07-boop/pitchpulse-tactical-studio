@@ -423,6 +423,16 @@ def uploaded_file_to_data_uri(uploaded_file) -> str:
     mime = uploaded_file.type or "image/png"
     return f"data:{mime};base64,{b64}"
 
+def match_espn_to_club(espn_name: str, clubs: list) -> str:
+    if not espn_name:
+        return ""
+    en = espn_name.lower()
+    for c in clubs:
+        alias = TEAM_NAME_ALIASES.get(c, c).lower()
+        if c.lower() == en or alias == en or c.lower() in en or en in alias:
+            return c
+    return ""
+
 @st.cache_data(ttl=86400)
 def batch_fetch_wiki_portraits_v2(names: tuple) -> dict:
     photo_map = {}
@@ -500,7 +510,7 @@ def fetch_espn_league_teams_v2(league_slug: str) -> dict:
         pass
     return mapping
 
-@st.cache_data(ttl=300)  # Live fixtures cache with short TTL (5 mins)
+@st.cache_data(ttl=300)
 def fetch_live_espn_fixtures(league_slug: str) -> list:
     fixtures = []
     try:
@@ -508,7 +518,6 @@ def fetch_live_espn_fixtures(league_slug: str) -> list:
         res = requests.get(url, timeout=6).json()
         events = res.get("events") or []
         for ev in events:
-            name = ev.get("name") or "Match"
             status = ((ev.get("status") or {}).get("type") or {}).get("description") or "Scheduled"
             competitions = ev.get("competitions") or []
             if competitions:
@@ -688,16 +697,21 @@ mode = st.sidebar.selectbox(
 )
 
 # --- LIVE FIXTURE SYNC FEATURE ---
+synced_home, synced_away = "", ""
 if mode != "🛠️ Custom Team Builder (Tactical Pitch)":
     league_slug_key = LEAGUE_ESPN_CONFIG.get(mode, {}).get("slug", "eng.1")
     live_fixtures = fetch_live_espn_fixtures(league_slug_key)
     if live_fixtures:
         with st.sidebar.expander("🌐 Live ESPN Match Sync", expanded=False):
-            fix_labels = [f["display"] for f in live_fixtures]
+            fix_labels = ["Manual Selection"] + [f["display"] for f in live_fixtures]
             selected_fix = st.selectbox("Select Active Fixture", fix_labels)
-            matched_fix = next((f for f in live_fixtures if f["display"] == selected_fix), None)
-            if matched_fix:
-                st.info(f"Syncing live fixture: {matched_fix['home']} vs {matched_fix['away']}")
+            if selected_fix != "Manual Selection":
+                matched_fix = next((f for f in live_fixtures if f["display"] == selected_fix), None)
+                if matched_fix:
+                    st.info(f"Syncing live fixture: {matched_fix['home']} vs {matched_fix['away']}")
+                    clubs_in_mode = sorted(league_profiles[mode].keys())
+                    synced_home = match_espn_to_club(matched_fix["home"], clubs_in_mode)
+                    synced_away = match_espn_to_club(matched_fix["away"], clubs_in_mode)
 
 # --- MULTI-SCENE ANIMATED DIRECTOR TACTICAL PITCH ---
 def render_draggable_tactical_pitch(
@@ -1056,7 +1070,7 @@ def render_draggable_tactical_pitch(
             if (ballEl) ballEl.classList.add("visible");
             renderSceneTabs();
             loadActiveSceneState();
-            coordInfo.textContent = "🎬 Animate Mode: Switch scenes, capture keyframes, and play multi-phase tactical loops.";
+            coordInfo.textContent = "🎬 Animate Mode: Move players, capture steps, and press Play Scene!";
           }} else {{
             if (isPlaying) togglePlay();
             btnSetup.className = "mode-btn active-setup";
@@ -1210,8 +1224,9 @@ def render_draggable_tactical_pitch(
           ctx.shadowBlur = 8;
           const start = s.points[0];
 
-          if (s.type === "pass" || s.type === "run") {{
+          if (s.type === "pass" || s.type === "run" || s.type === "dribble") {{
             if (s.type === "run") ctx.setLineDash([8, 6]);
+            if (s.type === "dribble") ctx.setLineDash([3, 5]);
             ctx.beginPath();
             ctx.moveTo(start.x, start.y);
             ctx.lineTo(s.endX, s.endY);
@@ -1232,6 +1247,16 @@ def render_draggable_tactical_pitch(
             ctx.globalAlpha = 0.22;
             ctx.fill();
             ctx.globalAlpha = 0.95;
+            ctx.stroke();
+          }} else if (s.type === "triangle") {{
+            ctx.beginPath();
+            s.points.forEach((pt, idx) => {{ if (idx === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y); }});
+            if (s.points.length >= 3) {{
+              ctx.closePath();
+              ctx.globalAlpha = 0.22;
+              ctx.fill();
+              ctx.globalAlpha = 0.95;
+            }}
             ctx.stroke();
           }} else if (s.type === "pen") {{
             ctx.beginPath();
@@ -1347,7 +1372,9 @@ def render_draggable_tactical_pitch(
 
         function togglePlay() {{
           const sc = getCurrentScene();
-          if (sc.keyframes.length < 2) return;
+          if (sc.keyframes.length < 2) {{
+            captureKeyframe();
+          }}
           isPlaying = !isPlaying;
           const playBtn = document.getElementById("playBtn");
           if (isPlaying) {{
@@ -1567,9 +1594,11 @@ else:
     st.sidebar.markdown(f'<div style="text-align:center;margin:0.5rem 0 1rem 0;"><img src="{league_logo}" style="width:72px;height:72px;object-fit:contain;background:rgba(255,255,255,0.95);padding:7px;border-radius:16px;" /></div>', unsafe_allow_html=True)
     profiles = league_profiles[mode]
     clubs = sorted(profiles.keys())
-    home_team = st.sidebar.selectbox("🏠 Home Club", clubs, index=0)
+    default_h_idx = clubs.index(synced_home) if synced_home in clubs else 0
+    home_team = st.sidebar.selectbox("🏠 Home Club", clubs, index=default_h_idx)
     away_choices = [c for c in clubs if c != home_team]
-    away_team = st.sidebar.selectbox("✈️ Away Club", away_choices, index=min(1, len(away_choices) - 1))
+    default_a_idx = away_choices.index(synced_away) if synced_away in away_choices else min(1, len(away_choices) - 1)
+    away_team = st.sidebar.selectbox("✈️ Away Club", away_choices, index=default_a_idx)
     home_prof = profiles[home_team]
     away_prof = profiles[away_team]
     home_media = fetch_full_squad_and_media_v2(home_team, mode)
@@ -1628,7 +1657,7 @@ ai_briefing = f"""
         <span style="font-size:1.1rem;font-weight:800;color:#38bdf8;">Pre-Match Intelligence Briefing & Tactical Analysis</span>
     </div>
     <p style="color:#e2e8f0;font-size:0.95rem;line-height:1.6;margin-bottom:0.75rem;">
-        <b>Match Outlook:</b> According to our Monte Carlo simulations ({sim['lambda_home']:.2f} vs {sim['lambda_away']} expected goals), <b>{fav_team}</b> enters this fixture as tactical favorites with a <b>{fav_prob:.1f}%</b> win probability. 
+        <b>Match Outlook:</b> According to our Monte Carlo simulations ({sim['lambda_home']:.2f} vs {sim['lambda_away']:.2f} expected goals), <b>{fav_team}</b> enters this fixture as tactical favorites with a <b>{fav_prob:.1f}%</b> win probability. 
         The projected game tempo indicates a high probability of dynamic transitions, with an estimated <b>{sim['btts_prob']*100:.1f}%</b> chance of Both Teams Scoring.
     </p>
     <p style="color:#94a3b8;font-size:0.9rem;line-height:1.5;margin:0;">
