@@ -1,0 +1,493 @@
+import joblib
+import requests
+import numpy as np
+import pandas as pd
+import streamlit as st
+import plotly.graph_objects as go
+from src.simulator import simulate_match
+
+st.set_page_config(
+    page_title="PitchPulse | Tactical Match Intelligence",
+    page_icon="⚽",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+# --- PREMIUM BROADCAST GLASSMORPHISM CSS ---
+st.markdown("""
+<style>
+    .stApp {
+        background: radial-gradient(circle at 15% 10%, #111c33 0%, #070b14 55%, #05080f 100%);
+        color: #f1f5f9;
+    }
+    section[data-testid="stSidebar"] {
+        background: rgba(10, 15, 28, 0.92);
+        border-right: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .broadcast-hero {
+        position: relative;
+        border-radius: 18px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+        margin-bottom: 1.5rem;
+        background-size: cover;
+        background-position: center;
+    }
+    .broadcast-overlay {
+        background: linear-gradient(135deg, rgba(8, 13, 24, 0.88) 0%, rgba(12, 20, 38, 0.82) 50%, rgba(8, 13, 24, 0.90) 100%);
+        backdrop-filter: blur(12px);
+        padding: 2rem 2.5rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.5rem;
+    }
+    .team-box {
+        text-align: center;
+        flex: 1;
+    }
+    .team-badge {
+        width: 96px;
+        height: 96px;
+        object-fit: contain;
+        filter: drop-shadow(0 8px 18px rgba(0,0,0,0.65));
+        margin-bottom: 0.6rem;
+    }
+    .team-title {
+        font-size: 1.55rem;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #ffffff;
+        margin: 0;
+    }
+    .elo-pill {
+        display: inline-block;
+        margin-top: 0.4rem;
+        padding: 0.25rem 0.75rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        background: rgba(16, 185, 129, 0.16);
+        color: #34d399;
+        border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    .vs-center {
+        text-align: center;
+        padding: 0 1rem;
+    }
+    .league-tag {
+        font-size: 0.75rem;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: #94a3b8;
+        font-weight: 700;
+    }
+    .vs-badge {
+        font-size: 2rem;
+        font-weight: 900;
+        background: linear-gradient(90deg, #34d399, #38bdf8);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin: 0.2rem 0;
+    }
+    .glass-card {
+        background: rgba(15, 23, 42, 0.62);
+        backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 14px;
+        padding: 1.15rem;
+        text-align: center;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
+    }
+    .player-card {
+        background: linear-gradient(160deg, rgba(30, 41, 59, 0.75), rgba(15, 23, 42, 0.88));
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 14px;
+        padding: 0.9rem;
+        text-align: center;
+    }
+    .player-img {
+        width: 84px;
+        height: 84px;
+        object-fit: cover;
+        border-radius: 50%;
+        border: 2px solid rgba(52, 211, 153, 0.5);
+        background: rgba(255,255,255,0.05);
+        margin-bottom: 0.5rem;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+TEAM_NAME_ALIASES = {
+    "Man City": "Manchester City",
+    "Man United": "Manchester United",
+    "Nott'm Forest": "Nottingham Forest",
+    "Wolves": "Wolverhampton Wanderers",
+    "Spurs": "Tottenham Hotspur",
+    "Newcastle": "Newcastle United",
+    "West Ham": "West Ham United",
+    "Brighton": "Brighton and Hove Albion",
+    "Leicester": "Leicester City",
+    "Leeds": "Leeds United",
+    "Ath Madrid": "Atletico Madrid",
+    "Ath Bilbao": "Athletic Bilbao",
+    "Betis": "Real Betis",
+    "Sociedad": "Real Sociedad",
+    "Vallecano": "Rayo Vallecano",
+    "Espanol": "Espanyol",
+    "Bayern Munich": "Bayern Munich",
+    "Dortmund": "Borussia Dortmund",
+    "Leverkusen": "Bayer Leverkusen",
+    "RB Leipzig": "RB Leipzig",
+    "M'gladbach": "Borussia Monchengladbach",
+    "Ein Frankfurt": "Eintracht Frankfurt",
+    "Inter": "Inter Milan",
+    "Milan": "AC Milan",
+    "Paris SG": "Paris Saint-Germain",
+    "St Etienne": "Saint-Etienne",
+}
+
+DEFAULT_BADGE = "https://upload.wikimedia.org/wikipedia/commons/d/d3/Soccerball.svg"
+DEFAULT_STADIUM = "https://images.unsplash.com/photo-1522778119026-d647f0596c20?auto=format&fit=crop&w=1400&q=80"
+DEFAULT_PLAYER = "https://upload.wikimedia.org/wikipedia/commons/7/7c/Profile_avatar_placeholder_large.png"
+
+@st.cache_resource
+def load_bundle():
+    return joblib.load("models/match_intelligence_bundle.joblib")
+
+@st.cache_data(ttl=86400)
+def fetch_team_media(team_name: str):
+    query_name = TEAM_NAME_ALIASES.get(team_name, team_name)
+    badge = DEFAULT_BADGE
+    stadium_img = DEFAULT_STADIUM
+    stadium_name = "Matchday Arena"
+    players = []
+
+    try:
+        t_res = requests.get(
+            f"https://www.thesportsdb.com/api/v1/json/3/searchteams.php?t={requests.utils.quote(query_name)}",
+            timeout=5
+        ).json()
+        teams = t_res.get("teams") or []
+        soccer_teams = [t for t in teams if t.get("strSport") == "Soccer"] or teams
+        if soccer_teams:
+            t = soccer_teams[0]
+            badge = t.get("strBadge") or t.get("strTeamBadge") or DEFAULT_BADGE
+            stadium_img = t.get("strStadiumThumb") or t.get("strTeamFanart1") or DEFAULT_STADIUM
+            stadium_name = t.get("strStadium") or "Matchday Arena"
+
+        p_res = requests.get(
+            f"https://www.thesportsdb.com/api/v1/json/3/searchplayers.php?t={requests.utils.quote(query_name)}",
+            timeout=5
+        ).json()
+        raw_players = p_res.get("player") or []
+        for p in raw_players:
+            if p.get("strSport") == "Soccer" and (p.get("strCutout") or p.get("strThumb")):
+                players.append({
+                    "name": p.get("strPlayer", "Squad Player"),
+                    "pos": p.get("strPosition", "Midfielder"),
+                    "nat": p.get("strNationality", ""),
+                    "img": p.get("strCutout") or p.get("strThumb") or DEFAULT_PLAYER
+                })
+            if len(players) >= 3:
+                break
+    except Exception:
+        pass
+
+    return {
+        "badge": badge,
+        "stadium_img": stadium_img,
+        "stadium_name": stadium_name,
+        "players": players
+    }
+
+bundle = load_bundle()
+model = bundle["model"]
+feature_cols = bundle["feature_cols"]
+league_profiles = bundle["league_profiles"]
+available_leagues = bundle["leagues"]
+
+# --- SIDEBAR CONTROLS ---
+st.sidebar.markdown("## ⚽ PitchPulse Studio")
+mode = st.sidebar.selectbox(
+    "Competition / Mode",
+    available_leagues + ["🛠️ Custom Team Builder (Manual Entry)"]
+)
+
+def custom_team_form(prefix: str, default_name: str, default_elo: float):
+    with st.sidebar.expander(f"✏️ Configure {prefix} Club", expanded=True):
+        name = st.text_input("Club Name", value=default_name, key=f"{prefix}_name")
+        badge_url = st.text_input("Crest / Logo Image URL (optional)", value="", key=f"{prefix}_badge")
+        player_name = st.text_input("Star Player Name", value="Captain #10", key=f"{prefix}_pname")
+        player_img = st.text_input("Star Player Photo URL (optional)", value="", key=f"{prefix}_pimg")
+        elo = st.slider("Club Elo Rating", 1200, 2050, int(default_elo), key=f"{prefix}_elo")
+        gf = st.slider("Goals Scored / Game (Last 5)", 0.0, 4.0, 1.8, 0.1, key=f"{prefix}_gf")
+        ga = st.slider("Goals Conceded / Game (Last 5)", 0.0, 4.0, 1.0, 0.1, key=f"{prefix}_ga")
+        sot = st.slider("Shots on Target / Game", 1.0, 10.0, 5.2, 0.2, key=f"{prefix}_sot")
+        conv = st.slider("Shot Conversion Rate", 0.05, 0.65, 0.32, 0.01, key=f"{prefix}_conv")
+        def_sol = st.slider("Defensive Solidity (0–1)", 0.10, 0.95, 0.72, 0.02, key=f"{prefix}_def")
+        pts = st.slider("Points / Game (Last 5)", 0.0, 3.0, 2.0, 0.2, key=f"{prefix}_pts")
+
+    profile = {
+        "elo": float(elo),
+        "goals_for_roll5": float(gf),
+        "goals_against_roll5": float(ga),
+        "sot_roll5": float(sot),
+        "conversion_roll5": float(conv),
+        "defensive_solidity_roll5": float(def_sol),
+        "pts_roll5": float(pts),
+    }
+    media = {
+        "badge": badge_url.strip() if badge_url.strip() else DEFAULT_BADGE,
+        "stadium_img": DEFAULT_STADIUM,
+        "stadium_name": f"{name} Arena",
+        "players": [{
+            "name": player_name,
+            "pos": "Star Player",
+            "nat": "Custom Squad",
+            "img": player_img.strip() if player_img.strip() else DEFAULT_PLAYER
+        }]
+    }
+    return name, profile, media
+
+if mode == "🛠️ Custom Team Builder (Manual Entry)":
+    league_label = "CUSTOM MATCHDAY SANDBOX"
+    home_team, home_prof, home_media = custom_team_form("Home", "Bengaluru FC XI", 1640)
+    away_team, away_prof, away_media = custom_team_form("Away", "Kerala Blasters XI", 1590)
+else:
+    league_label = mode.upper()
+    profiles = league_profiles[mode]
+    clubs = sorted(profiles.keys())
+    home_team = st.sidebar.selectbox("🏠 Home Club", clubs, index=0)
+    away_choices = [c for c in clubs if c != home_team]
+    away_team = st.sidebar.selectbox("✈️ Away Club", away_choices, index=min(1, len(away_choices) - 1))
+    home_prof = profiles[home_team]
+    away_prof = profiles[away_team]
+    home_media = fetch_team_media(home_team)
+    away_media = fetch_team_media(away_team)
+
+st.sidebar.markdown("---")
+st.sidebar.markdown("### ⏱️ Pre-Match Recovery")
+home_rest = st.sidebar.slider(f"{home_team} Rest Days", 2, 14, 6)
+away_rest = st.sidebar.slider(f"{away_team} Rest Days", 2, 14, 5)
+
+# --- MODEL INFERENCE & MONTE CARLO SIMULATION ---
+row_features = pd.DataFrame([{
+    "home_elo": home_prof["elo"],
+    "away_elo": away_prof["elo"],
+    "elo_diff": home_prof["elo"] - away_prof["elo"],
+    "home_goals_for_roll5": home_prof["goals_for_roll5"],
+    "home_goals_against_roll5": home_prof["goals_against_roll5"],
+    "home_sot_roll5": home_prof["sot_roll5"],
+    "home_conversion_roll5": home_prof["conversion_roll5"],
+    "home_defensive_solidity_roll5": home_prof["defensive_solidity_roll5"],
+    "home_pts_roll5": home_prof["pts_roll5"],
+    "away_goals_for_roll5": away_prof["goals_for_roll5"],
+    "away_goals_against_roll5": away_prof["goals_against_roll5"],
+    "away_sot_roll5": away_prof["sot_roll5"],
+    "away_conversion_roll5": away_prof["conversion_roll5"],
+    "away_defensive_solidity_roll5": away_prof["defensive_solidity_roll5"],
+    "away_pts_roll5": away_prof["pts_roll5"],
+    "home_rest_days": home_rest,
+    "away_rest_days": away_rest,
+    "rest_diff": home_rest - away_rest,
+}])[feature_cols]
+
+probs = model.predict_proba(row_features)[0]
+p_home, p_draw, p_away = float(probs[0]), float(probs[1]), float(probs[2])
+
+sim = simulate_match(home_prof, away_prof, n_sims=10000)
+
+# --- BROADCAST HERO BANNER WITH STADIUM & CRESTS ---
+st.markdown(f"""
+<div class="broadcast-hero" style="background-image: url('{home_media['stadium_img']}');">
+    <div class="broadcast-overlay">
+        <div class="team-box">
+            <img src="{home_media['badge']}" class="team-badge" />
+            <div class="team-title">{home_team}</div>
+            <div class="elo-pill">ELO {home_prof['elo']:.0f} • xG {sim['lambda_home']:.2f}</div>
+        </div>
+        <div class="vs-center">
+            <div class="league-tag">{league_label}</div>
+            <div class="vs-badge">VS</div>
+            <div class="league-tag">🏟️ {home_media['stadium_name']}</div>
+        </div>
+        <div class="team-box">
+            <img src="{away_media['badge']}" class="team-badge" />
+            <div class="team-title">{away_team}</div>
+            <div class="elo-pill">ELO {away_prof['elo']:.0f} • xG {sim['lambda_away']:.2f}</div>
+        </div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+# --- WIN / DRAW / AWAY GLASS KPI CARDS ---
+c1, c2, c3 = st.columns(3)
+with c1:
+    st.markdown(f"""
+    <div class="glass-card">
+        <div style="color:#94a3b8;font-size:0.85rem;font-weight:600;">🏠 {home_team} Win</div>
+        <div style="font-size:2.3rem;font-weight:800;color:#34d399;">{p_home*100:.1f}%</div>
+        <div style="color:#64748b;font-size:0.8rem;">Form: {home_prof['pts_roll5']:.2f} pts/g</div>
+    </div>
+    """, unsafe_allow_html=True)
+with c2:
+    st.markdown(f"""
+    <div class="glass-card">
+        <div style="color:#94a3b8;font-size:0.85rem;font-weight:600;">🤝 Draw Probability</div>
+        <div style="font-size:2.3rem;font-weight:800;color:#e2e8f0;">{p_draw*100:.1f}%</div>
+        <div style="color:#38bdf8;font-size:0.8rem;">BTTS: {sim['btts_prob']*100:.1f}% | Over 2.5: {sim['over25_prob']*100:.1f}%</div>
+    </div>
+    """, unsafe_allow_html=True)
+with c3:
+    st.markdown(f"""
+    <div class="glass-card">
+        <div style="color:#94a3b8;font-size:0.85rem;font-weight:600;">✈️ {away_team} Win</div>
+        <div style="font-size:2.3rem;font-weight:800;color:#38bdf8;">{p_away*100:.1f}%</div>
+        <div style="color:#64748b;font-size:0.8rem;">Form: {away_prof['pts_roll5']:.2f} pts/g</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# --- PLAYERS TO WATCH SPOTLIGHT ---
+if home_media["players"] or away_media["players"]:
+    st.markdown("### 🌟 Key Players & Squad Spotlight")
+    p_col1, p_col2 = st.columns(2)
+    with p_col1:
+        st.caption(f"**{home_team} — Players to Watch**")
+        if home_media["players"]:
+            cols = st.columns(len(home_media["players"]))
+            for idx, pl in enumerate(home_media["players"]):
+                with cols[idx]:
+                    st.markdown(f"""
+                    <div class="player-card">
+                        <img src="{pl['img']}" class="player-img" />
+                        <div style="font-weight:700;font-size:0.9rem;color:#f8fafc;">{pl['name']}</div>
+                        <div style="font-size:0.75rem;color:#34d399;">{pl['pos']}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+    with p_col2:
+        st.caption(f"**{away_team} — Players to Watch**")
+        if away_media["players"]:
+            cols = st.columns(len(away_media["players"]))
+            for idx, pl in enumerate(away_media["players"]):
+                with cols[idx]:
+                    st.markdown(f"""
+                    <div class="player-card">
+                        <img src="{pl['img']}" class="player-img" />
+                        <div style="font-weight:700;font-size:0.9rem;color:#f8fafc;">{pl['name']}</div>
+                        <div style="font-size:0.75rem;color:#38bdf8;">{pl['pos']}</div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+# --- RADAR CHART + MONTE CARLO SCORELINES ---
+left_col, right_col = st.columns([1.15, 1])
+
+with left_col:
+    st.markdown("### 🕸️ Tactical Profile Radar (Last 5 Games)")
+    categories = ["Goals Scored", "Shots on Target", "Points / Game", "Shot Conversion", "Elo Strength"]
+    h_vals = [
+        min(home_prof["goals_for_roll5"] / 3.0, 1.0),
+        min(home_prof["sot_roll5"] / 8.0, 1.0),
+        min(home_prof["pts_roll5"] / 3.0, 1.0),
+        min(home_prof["conversion_roll5"] / 0.5, 1.0),
+        min(max((home_prof["elo"] - 1300) / 650.0, 0.1), 1.0),
+    ]
+    a_vals = [
+        min(away_prof["goals_for_roll5"] / 3.0, 1.0),
+        min(away_prof["sot_roll5"] / 8.0, 1.0),
+        min(away_prof["pts_roll5"] / 3.0, 1.0),
+        min(away_prof["conversion_roll5"] / 0.5, 1.0),
+        min(max((away_prof["elo"] - 1300) / 650.0, 0.1), 1.0),
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatterpolar(
+        r=h_vals + [h_vals[0]], theta=categories + [categories[0]],
+        fill="toself", name=home_team,
+        line=dict(color="#34d399", width=2.5), fillcolor="rgba(52, 211, 153, 0.22)"
+    ))
+    fig.add_trace(go.Scatterpolar(
+        r=a_vals + [a_vals[0]], theta=categories + [categories[0]],
+        fill="toself", name=away_team,
+        line=dict(color="#38bdf8", width=2.5), fillcolor="rgba(56, 189, 248, 0.22)"
+    ))
+    fig.update_layout(
+        polar=dict(
+            bgcolor="rgba(15, 23, 42, 0.4)",
+            radialaxis=dict(visible=True, range=[0, 1], showticklabels=False, gridcolor="rgba(255,255,255,0.1)"),
+            angularaxis=dict(gridcolor="rgba(255,255,255,0.12)", color="#cbd5e1")
+        ),
+        paper_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#f1f5f9"),
+        margin=dict(l=40, r=40, t=25, b=25),
+        height=370
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+with right_col:
+    st.markdown("### 🎲 Top 5 Simulated Scorelines (10k Runs)")
+    top_scores = sim["top_scorelines"]
+    score_labels = [s[0] for s in top_scores][::-1]
+    score_probs = [s[1] * 100 for s in top_scores][::-1]
+
+    bar_fig = go.Figure(go.Bar(
+        x=score_probs,
+        y=score_labels,
+        orientation="h",
+        text=[f"{p:.1f}%" for p in score_probs],
+        textposition="outside",
+        marker=dict(
+            color=score_probs,
+            colorscale=[[0, "#0284c7"], [1, "#10b981"]],
+        )
+    ))
+    bar_fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        xaxis=dict(showgrid=False, showticklabels=False, range=[0, max(score_probs) * 1.25]),
+        yaxis=dict(color="#f8fafc", tickfont=dict(size=14, family="monospace")),
+        margin=dict(l=10, r=35, t=25, b=20),
+        height=370
+    )
+    st.plotly_chart(bar_fig, use_container_width=True)
+
+# --- SIDE-BY-SIDE METRIC TABLE ---
+st.markdown("### 📋 Head-to-Head Tactical Breakdown")
+comp_df = pd.DataFrame({
+    "Tactical Metric": [
+        "Dynamic Club Elo",
+        "Goals Scored / Game (Last 5)",
+        "Goals Conceded / Game (Last 5)",
+        "Shots on Target / Game",
+        "Shot Conversion Efficiency",
+        "Defensive Solidity Index",
+        "Recent Form (Points / Game)",
+        "Pre-Match Rest Days"
+    ],
+    home_team: [
+        f"{home_prof['elo']:.0f}",
+        f"{home_prof['goals_for_roll5']:.2f}",
+        f"{home_prof['goals_against_roll5']:.2f}",
+        f"{home_prof['sot_roll5']:.1f}",
+        f"{home_prof['conversion_roll5']*100:.1f}%",
+        f"{home_prof['defensive_solidity_roll5']*100:.1f}%",
+        f"{home_prof['pts_roll5']:.2f}",
+        f"{home_rest} days"
+    ],
+    away_team: [
+        f"{away_prof['elo']:.0f}",
+        f"{away_prof['goals_for_roll5']:.2f}",
+        f"{away_prof['goals_against_roll5']:.2f}",
+        f"{away_prof['sot_roll5']:.1f}",
+        f"{away_prof['conversion_roll5']*100:.1f}%",
+        f"{away_prof['defensive_solidity_roll5']*100:.1f}%",
+        f"{away_prof['pts_roll5']:.2f}",
+        f"{away_rest} days"
+    ]
+})
+st.dataframe(comp_df, use_container_width=True, hide_index=True)
