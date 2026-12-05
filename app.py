@@ -500,7 +500,7 @@ def fetch_espn_league_teams_v2(league_slug: str) -> dict:
         pass
     return mapping
 
-@st.cache_data(ttl=300) # Live fixtures cache with short TTL (5 mins)
+@st.cache_data(ttl=300)  # Live fixtures cache with short TTL (5 mins)
 def fetch_live_espn_fixtures(league_slug: str) -> list:
     fixtures = []
     try:
@@ -1090,7 +1090,7 @@ def render_draggable_tactical_pitch(
           const clonedState = JSON.parse(JSON.stringify(lastScene.keyframes[lastScene.keyframes.length - 1]));
           scenes.push({{
             id: newIdx,
-            name: `Scene ${newIdx}: Attack`,
+            name: `Scene ${{newIdx}}: Attack`,
             keyframes: [clonedState],
             drawings: []
           }});
@@ -1104,7 +1104,7 @@ def render_draggable_tactical_pitch(
           loadActiveSceneState();
           redrawCanvas();
           updateKfBadge();
-          coordInfo.textContent = `Switched to 🎬 ${scenes[idx].name}`;
+          coordInfo.textContent = `Switched to 🎬 ${{scenes[idx].name}}`;
         }}
 
         function loadActiveSceneState() {{
@@ -1651,7 +1651,7 @@ def render_full_squad_window(team_label: str, media_dict: dict, accent_color: st
         f'<span style="font-weight:800;font-size:1rem;color:#f8fafc;">{team_label} — Manager & Full Squad</span>'
         f'<span style="font-size:0.75rem;color:#94a3b8;">{len(roster)} Players Available</span></div>'
         f'<div class="coach-banner"><img src="{coach["img"]}" class="coach-avatar" /><div>'
-        f'<div style="font-size:0.7text-transform:uppercase;color:#fbbf24;font-weight:700;">👔 {coach["role"]}</div>'
+        f'<div style="font-size:0.7rem;text-transform:uppercase;color:#fbbf24;font-weight:700;">👔 {coach["role"]}</div>'
         f'<div style="font-size:1.05rem;font-weight:800;color:#ffffff;">{coach["name"]}</div></div></div>'
         f'<div class="roster-scroll">{"".join(player_cards)}</div></div>'
     )
