@@ -1355,9 +1355,38 @@ def render_draggable_tactical_pitch(
         function captureKeyframe() {{
           if (isPlaying) togglePlay();
           const sc = getCurrentScene();
-          sc.keyframes.push(JSON.parse(JSON.stringify(sc.keyframes[sc.keyframes.length - 1])));
+          
+          const livePlayers = [];
+          document.querySelectorAll(".token").forEach(el => {{
+            const idx = parseInt(el.dataset.idx);
+            const parentRect = pitch.getBoundingClientRect();
+            const elRect = el.getBoundingClientRect();
+            const x = parseFloat((((elRect.left + elRect.width/2) - parentRect.left) / parentRect.width * 100).toFixed(1));
+            const y = parseFloat((((elRect.top + elRect.height/2) - parentRect.top) / parentRect.height * 100).toFixed(1));
+            
+            const orig = sc.keyframes[sc.keyframes.length - 1].players[idx];
+            livePlayers.push({{
+              ...orig,
+              x: x,
+              y: y
+            }});
+          }});
+
+          const liveBallEl = document.querySelector(".ball-token");
+          let ballX = 50, ballY = 50;
+          if (liveBallEl) {{
+            const parentRect = pitch.getBoundingClientRect();
+            const bRect = liveBallEl.getBoundingClientRect();
+            ballX = parseFloat((((bRect.left + bRect.width/2) - parentRect.left) / parentRect.width * 100).toFixed(1));
+            ballY = parseFloat((((bRect.top + bRect.height/2) - parentRect.top) / parentRect.height * 100).toFixed(1));
+          }}
+
+          sc.keyframes.push({{
+            players: livePlayers,
+            ball: {{ x: ballX, y: ballY, spin: 0 }}
+          }});
           updateKfBadge();
-          coordInfo.textContent = `✅ Captured Step #${{sc.keyframes.length}} in ${{sc.name}}!`;
+          coordInfo.textContent = `✅ Captured Step #${{sc.keyframes.length}} with active token positions!`;
         }}
 
         function clearKeyframes() {{
