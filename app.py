@@ -443,27 +443,139 @@ def load_bundle():
     return joblib.load("models/match_intelligence_bundle.joblib")
 
 
-@st.cache_data(ttl=86400)
+LIVE_TTL = 21600  # 6 hours: transfers / manager changes show up within a few hours
+
+
+@st.cache_data(ttl=LIVE_TTL, show_spinner=False)
 def fetch_espn_league_teams_v2(league_slug: str) -> dict:
+    """ESPN team index for a league. Raises when ESPN returns nothing, so a
+    temporary outage is NOT cached (st.cache_data never stores exceptions)."""
     mapping = {}
-    try:
-        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league_slug}/teams?limit=100"
-        res = requests.get(url, timeout=6).json()
-        sports = res.get("sports") or []
-        leagues = sports[0].get("leagues") or [] if sports else []
-        teams = leagues[0].get("teams") or [] if leagues else []
-        for entry in teams:
-            t = entry.get("team") or {}
-            logos = t.get("logos") or []
-            logo_href = logos[0].get("href") if logos else DEFAULT_BADGE
-            venue = (t.get("venue") or {}).get("fullName") or "Matchday Arena"
-            team_id = t.get("id")
-            for key in [t.get("displayName"), t.get("shortDisplayName"), t.get("name"), t.get("location")]:
-                if key:
-                    mapping[key.lower()] = {"id": team_id, "badge": logo_href, "stadium_name": venue}
-    except Exception:
-        pass
+    url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league_slug}/teams?limit=100"
+    res = requests.get(url, timeout=8).json()
+    sports = res.get("sports") or []
+    leagues = (sports[0].get("leagues") or []) if sports else []
+    teams = (leagues[0].get("teams") or []) if leagues else []
+    for entry in teams:
+        t = entry.get("team") or {}
+        logos = t.get("logos") or []
+        logo_href = logos[0].get("href") if logos else DEFAULT_BADGE
+        venue = (t.get("venue") or {}).get("fullName") or "Matchday Arena"
+        for key in [t.get("displayName"), t.get("shortDisplayName"), t.get("name"), t.get("location")]:
+            if key:
+                mapping[key.lower()] = {"id": t.get("id"), "badge": logo_href, "stadium_name": venue}
+    if not mapping:
+        raise RuntimeError(f"ESPN returned no teams for {league_slug}")
     return mapping
+
+
+@st.cache_data(ttl=LIVE_TTL, show_spinner=False)
+def _fetch_live_roster(slug: str, team_id: str):
+    """Live ESPN roster + manager. Raises if ESPN gave neither, so failures are never cached."""
+    roster, coach = fetch_espn_team_roster(slug, team_id)
+    roster = [p for p in (roster or []) if p.get("name")]
+    if not roster and not coach:
+        raise RuntimeError(f"ESPN returned no roster/manager for team {team_id} ({slug})")
+    return roster, coach or ""
+
+
+@st.cache_data(ttl=LIVE_TTL, show_spinner=False)
+def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, custom_coach: str = "", slug_override: str = ""):
+    """Live ESPN data first; CURATED_SQUADS only fills what ESPN could not provide."""
+    query_name = TEAM_NAME_ALIASES.get(team_name, team_name)
+    slug = slug_override or LEAGUE_ESPN_CONFIG.get(league_display_name, {}).get("slug", "eng.1")
+
+    # 1) live team lookup (badge, stadium, ESPN id)
+    try:
+        espn_teams = fetch_espn_league_teams_v2(slug)
+    except Exception:
+        espn_teams = {}
+    matched = (espn_teams.get(query_name.lower()) or espn_teams.get(team_name.lower())
+               or _fuzzy_team_lookup(espn_teams, team_name, query_name))
+    badge = matched["badge"] if matched else DEFAULT_BADGE
+    stadium_name = matched["stadium_name"] if matched else "Matchday Arena"
+    team_id = matched["id"] if matched else None
+
+    # 2) live roster + manager from ESPN
+    espn_roster, espn_coach = [], ""
+    if team_id:
+        try:
+            espn_roster, espn_coach = _fetch_live_roster(slug, str(team_id))
+        except Exception:
+            espn_roster, espn_coach = [], ""
+
+    curated = CURATED_SQUADS.get(team_name, {})
+
+    # 3) manager: user override > live ESPN > curated fallback > generic label
+    if custom_coach:
+        coach_name, coach_source = custom_coach, "custom"
+    elif espn_coach:
+        coach_name, coach_source = espn_coach, "live"
+    elif curated.get("coach"):
+        coach_name, coach_source = curated["coach"], "curated"
+    else:
+        coach_name, coach_source = f"{team_name} Head Coach", "placeholder"
+
+    # 4) roster: live ESPN if it returned any players, else curated, else placeholders
+    merged_roster = []
+    if espn_roster:
+        roster_source = "live"
+        seen = set()
+        for p in espn_roster:
+            key = p["name"].lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            merged_roster.append({
+                "name": p["name"], "pos": p.get("pos") or "Midfielder",
+                "jersey": p.get("jersey") or "", "headshot": p.get("headshot", ""),
+                "age": p.get("age") or stable_num(p["name"], 19, 15),
+            })
+    elif curated.get("players"):
+        roster_source = "curated"
+        for p_name, p_pos, p_num in curated["players"]:
+            merged_roster.append({
+                "name": p_name, "pos": p_pos, "jersey": p_num, "headshot": "",
+                "age": stable_num(p_name, 20, 14),
+            })
+    else:
+        roster_source = "placeholder"
+        default_squad = [
+            ("Goalkeeper", "1"), ("Right Back", "2"), ("Center Back", "4"), ("Center Back", "5"),
+            ("Left Back", "3"), ("Defensive Mid", "6"), ("Central Mid", "8"), ("Attacking Mid", "10"),
+            ("Right Winger", "7"), ("Striker", "9"), ("Left Winger", "11"),
+        ]
+        for pos_label, num_label in default_squad:
+            merged_roster.append({
+                "name": f"{team_name} Player #{num_label}", "pos": pos_label, "jersey": num_label,
+                "headshot": "", "age": 22 + int(num_label) % 6,
+            })
+
+    # 5) photos: ESPN headshots first, Wikipedia only for the gaps
+    missing_photos = [coach_name] + [r["name"] for r in merged_roster if not r.get("headshot")]
+    wiki_photos = {}
+    for i in range(0, len(missing_photos), 15):
+        try:
+            wiki_photos.update(batch_fetch_wiki_portraits(tuple(missing_photos[i:i + 15])) or {})
+        except Exception:
+            pass
+
+    players = []
+    for r in merged_roster:
+        photo = r.get("headshot") or wiki_photos.get(r["name"].lower()) or svg_jersey_avatar(r["name"], "#1e3a5f")
+        players.append({
+            "name": r["name"], "pos": r["pos"], "jersey": r["jersey"],
+            "img": photo, "age": r.get("age", 24),
+            "fitness": 88, "passing": 90, "duels": 84,
+        })
+    coach_img = wiki_photos.get(coach_name.lower()) or svg_jersey_avatar(coach_name, "#b45309")
+
+    return {
+        "badge": badge, "stadium_img": DEFAULT_STADIUM, "stadium_name": stadium_name,
+        "coach": {"name": coach_name, "role": "Head Coach", "img": coach_img},
+        "players": players,
+        "roster_source": roster_source, "coach_source": coach_source,  # "live" | "curated" | "placeholder"
+    }
 
 
 @st.cache_data(ttl=300)
@@ -490,80 +602,6 @@ def fetch_live_espn_fixtures(league_slug: str) -> list:
     return fixtures
 
 
-@st.cache_data(ttl=86400)
-def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, custom_coach: str = "", slug_override: str = ""):
-    query_name = TEAM_NAME_ALIASES.get(team_name, team_name)
-    slug = slug_override or LEAGUE_ESPN_CONFIG.get(league_display_name, {}).get("slug", "eng.1")
-    espn_teams = fetch_espn_league_teams_v2(slug)
-    matched = espn_teams.get(query_name.lower()) or espn_teams.get(team_name.lower()) or _fuzzy_team_lookup(espn_teams, team_name, query_name)
-
-    badge = matched["badge"] if matched else DEFAULT_BADGE
-    stadium_name = matched["stadium_name"] if matched else "Matchday Arena"
-    team_id = matched["id"] if matched else None
-
-    espn_roster, espn_coach = fetch_espn_team_roster(slug, team_id)
-    coach_name = custom_coach or (CURATED_SQUADS.get(team_name, {}).get("coach")) or espn_coach or f"{team_name} Head Coach"
-
-    merged_roster = []
-    seen_names = set()
-
-    if team_name in CURATED_SQUADS:
-        espn_lookup = {p["name"].lower(): p for p in espn_roster}
-        for p_name, p_pos, p_num in CURATED_SQUADS[team_name]["players"]:
-            e_match = espn_lookup.get(p_name.lower(), {})
-            merged_roster.append({
-                "name": p_name, "pos": p_pos,
-                "jersey": e_match.get("jersey") or p_num,
-                "headshot": e_match.get("headshot", ""),
-                "age": e_match.get("age", stable_num(p_name, 20, 14)),
-            })
-            seen_names.add(p_name.lower())
-
-    for p in espn_roster:
-        if p["name"].lower() not in seen_names:
-            merged_roster.append({
-                "name": p["name"], "pos": p.get("pos", "Midfielder"),
-                "jersey": p.get("jersey", "15"), "headshot": p.get("headshot", ""),
-                "age": p.get("age", stable_num(p["name"], 19, 15)),
-            })
-            seen_names.add(p["name"].lower())
-
-    if not merged_roster:
-        default_squad = [
-            ("Goalkeeper", "1"), ("Right Back", "2"), ("Center Back", "4"), ("Center Back", "5"),
-            ("Left Back", "3"), ("Defensive Mid", "6"), ("Central Mid", "8"), ("Attacking Mid", "10"),
-            ("Right Winger", "7"), ("Striker", "9"), ("Left Winger", "11"),
-        ]
-        for pos_label, num_label in default_squad:
-            merged_roster.append({
-                "name": f"{team_name} Player #{num_label}", "pos": pos_label, "jersey": num_label,
-                "headshot": "", "age": 22 + int(num_label) % 6,
-            })
-
-    missing_photos = [coach_name] + [r["name"] for r in merged_roster if not r.get("headshot")]
-    wiki_photos = {}
-    for i in range(0, len(missing_photos), 15):
-        try:
-            wiki_photos.update(batch_fetch_wiki_portraits(tuple(missing_photos[i:i + 15])) or {})
-        except Exception:
-            pass
-
-    players = []
-    for r in merged_roster:
-        photo = r.get("headshot") or wiki_photos.get(r["name"].lower()) or svg_jersey_avatar(r["name"], "#1e3a5f")
-        players.append({
-            "name": r["name"], "pos": r["pos"], "jersey": r["jersey"],
-            "img": photo, "age": r.get("age", 24),
-            "fitness": 88, "passing": 90, "duels": 84,
-        })
-
-    coach_img = wiki_photos.get(coach_name.lower()) or svg_jersey_avatar(coach_name, "#b45309")
-
-    return {
-        "badge": badge, "stadium_img": DEFAULT_STADIUM, "stadium_name": stadium_name,
-        "coach": {"name": coach_name, "role": "Head Coach", "img": coach_img},
-        "players": players,
-    }
 
 
 def get_historical_h2h_matches(team_a: str, team_b: str, squad_a: list, squad_b: list) -> list:
