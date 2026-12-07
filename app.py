@@ -270,6 +270,48 @@ st.markdown("""
     .stButton > button:hover {
         border-color: #38bdf8; color: #fff; transform: translateY(-1px); box-shadow: 0 6px 18px rgba(56,189,248,0.3);
     }
+
+    /* ---------- UI UPGRADE ---------- */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: linear-gradient(#38bdf8, #34d399); border-radius: 8px; }
+    ::-webkit-scrollbar-track { background: rgba(255,255,255,0.04); }
+    .stApp h3 {
+        background: linear-gradient(90deg, #ffffff, #7dd3fc 60%, #34d399);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900; letter-spacing: -0.01em;
+    }
+    .broadcast-hero { transition: transform .3s ease, box-shadow .3s ease; }
+    .broadcast-hero:hover { transform: translateY(-2px); box-shadow: 0 30px 70px rgba(14,165,233,0.25); }
+    .team-badge { animation: floaty 5s ease-in-out infinite; }
+    @keyframes floaty { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    .vs-badge { text-shadow: 0 0 24px rgba(56,189,248,0.55); }
+    .glass-card { transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
+    .glass-card:hover { transform: translateY(-3px); border-color: rgba(56,189,248,0.5); box-shadow: 0 18px 40px rgba(14,165,233,0.2); }
+    .player-card { transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; overflow: hidden; }
+    .player-card::before {
+        content: ""; position: absolute; inset: 0 0 auto 0; height: 46px;
+        background: linear-gradient(180deg, rgba(52,211,153,0.22), transparent); pointer-events: none;
+    }
+    .player-card:hover { transform: translateY(-4px) scale(1.03); border-color: #34d399; box-shadow: 0 14px 28px rgba(16,185,129,0.28); }
+    .coach-card::before { background: linear-gradient(180deg, rgba(245,158,11,0.28), transparent); }
+    .coach-card:hover { border-color: #f59e0b; box-shadow: 0 14px 28px rgba(245,158,11,0.3); }
+    .player-img { width: 72px; height: 72px; box-shadow: 0 6px 16px rgba(0,0,0,0.55), 0 0 0 4px rgba(52,211,153,0.12); }
+    .coach-card .player-img { box-shadow: 0 6px 16px rgba(0,0,0,0.55), 0 0 0 4px rgba(245,158,11,0.15); }
+    .p-name { font-size: 0.84rem; }
+    .squad-window, .advisor-card { transition: border-color .25s ease; }
+    .squad-window:hover { border-color: rgba(56,189,248,0.35); }
+    .h2h-match-card { transition: transform .2s ease, border-color .2s ease; }
+    .h2h-match-card:hover { transform: translateX(4px); border-color: rgba(56,189,248,0.45); }
+    .role-row { transition: transform .2s ease; }
+    .role-row:hover { transform: translateY(-2px); }
+    .role-row img { width: 54px; height: 54px; }
+    [data-testid="stExpander"] { border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); background: rgba(15,23,42,0.4); }
+    section[data-testid="stSidebar"] h2 {
+        background: linear-gradient(90deg, #34d399, #38bdf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; font-weight: 900;
+    }
+    .editor-thumb {
+        width: 54px; height: 54px; border-radius: 50%; object-fit: cover; object-position: top center;
+        border: 2px solid #34d399; background: #1e293b; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -572,7 +614,7 @@ TACTICAL_BOARD_TEMPLATE = """
   .pitch-wrap {
     position: relative; width: 100%; height: __HEIGHT__px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.85);
     background: repeating-linear-gradient(90deg, #15803d 0px, #15803d 40px, #166534 40px, #166534 80px);
-    box-shadow: inset 0 0 40px rgba(0,0,0,0.6); overflow: hidden; margin-top: 4px;
+    box-shadow: inset 0 0 60px rgba(0,0,0,0.65), 0 14px 34px rgba(0,0,0,0.5); overflow: hidden; margin-top: 4px;
   }
   .pitch-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
@@ -587,19 +629,32 @@ TACTICAL_BOARD_TEMPLATE = """
     transition: left 0.9s cubic-bezier(0.3, 0.8, 0.3, 1) 0.15s, top 0.9s cubic-bezier(0.3, 0.8, 0.3, 1) 0.15s;
   }
   .dot {
-    width: 34px; height: 34px; border-radius: 50%; margin: 0 auto;
-    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 10px;
-    color: #fff; border: 2px solid #ffffff; box-shadow: 0 4px 10px rgba(0,0,0,0.65); position: relative; overflow: hidden;
+    width: 44px; height: 44px; border-radius: 50%; margin: 0 auto;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 11px;
+    color: #fff; border: 2.5px solid #ffffff; box-shadow: 0 5px 12px rgba(0,0,0,0.7), 0 0 0 3px var(--ring, rgba(255,255,255,0.18));
+    position: relative; overflow: hidden; transition: transform .2s ease;
   }
+  .token:hover { z-index: 60; }
+  .token:hover .dot { transform: scale(1.22); }
+  .tip {
+    display: none; position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
+    background: rgba(2,6,23,0.97); border: 1px solid rgba(56,189,248,0.6); border-radius: 10px;
+    padding: 6px 10px; white-space: nowrap; font-size: 10.5px; line-height: 1.4; text-align: left;
+    box-shadow: 0 10px 24px rgba(0,0,0,0.7); pointer-events: none; z-index: 80;
+  }
+  .tip.below { bottom: auto; top: calc(100% + 8px); }
+  .tip b { color: #fff; font-size: 11.5px; }
+  .tip span { color: #38bdf8; font-weight: 700; }
+  .token:hover .tip { display: block; }
   .dot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
   .jnum { position: relative; z-index: 1; }
-  .jnum.badge { position: absolute; bottom: -1px; right: -1px; background: rgba(0,0,0,0.85); font-size: 6.5px; padding: 0 3px; border-radius: 3px; }
-  .token.carrier .dot { border-color: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,0.45), 0 0 16px rgba(251,191,36,0.9); }
+  .jnum.badge { position: absolute; bottom: -1px; right: -1px; background: rgba(0,0,0,0.88); font-size: 8px; padding: 0 4px; border-radius: 4px; }
+  .token.carrier .dot { border-color: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,0.45), 0 0 18px rgba(251,191,36,0.95); }
   .token.coach { z-index: 15; transition: none; }
-  .token.coach .dot { width: 38px; height: 38px; border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,0.5), 0 4px 10px rgba(0,0,0,0.65); }
+  .token.coach .dot { width: 46px; height: 46px; border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245,158,11,0.5), 0 4px 10px rgba(0,0,0,0.65); }
   .token.coach .tag-role { background: #f59e0b; color: #1c1002; }
-  .tag-name { margin-top: 1px; font-size: 8.5px; font-weight: 800; color: #fff; background: rgba(15,23,42,0.9); padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
-  .tag-role { font-size: 7px; font-weight: 700; color: #cbd5e1; background: rgba(0,0,0,0.7); padding: 0px 3px; border-radius: 2px; display: inline-block; margin-top: 1px; }
+  .tag-name { margin-top: 2px; font-size: 9.5px; font-weight: 800; color: #fff; background: linear-gradient(90deg, rgba(15,23,42,0.95), rgba(30,41,59,0.95)); border: 1px solid rgba(255,255,255,0.15); padding: 1px 6px; border-radius: 5px; white-space: nowrap; max-width: 78px; overflow: hidden; text-overflow: ellipsis; margin-left: auto; margin-right: auto; }
+  .tag-role { font-size: 7.5px; font-weight: 700; color: #cbd5e1; background: rgba(0,0,0,0.7); padding: 0px 4px; border-radius: 3px; display: inline-block; margin-top: 1px; }
   .narration-box {
     background: linear-gradient(135deg, rgba(15,23,42,0.92), rgba(30,41,59,0.88));
     border: 1px solid rgba(56,189,248,0.35); border-radius: 10px; padding: 8px 12px; margin-top: 6px;
@@ -795,7 +850,13 @@ TACTICAL_BOARD_TEMPLATE = """
     const nm = document.createElement("div"); nm.className = "tag-name"; nm.textContent = t.name;
     const rl = document.createElement("div"); rl.className = "tag-role"; rl.textContent = t.role;
     el.appendChild(dot); el.appendChild(nm); el.appendChild(rl);
-    el.title = t.full_name + " (" + t.role + ")";
+    dot.style.setProperty("--ring", t.color + "66");
+    const tip = document.createElement("div");
+    tip.className = "tip" + (t.by < 35 ? " below" : "");
+    tip.innerHTML = "<b></b><br><span></span>";
+    tip.querySelector("b").textContent = t.full_name;
+    tip.querySelector("span").textContent = "#" + t.jersey + " • " + t.role + (t.age ? " • Age " + t.age : "");
+    el.appendChild(tip);
     wrap.appendChild(el);
     els[t.id] = el;
   });
@@ -1053,7 +1114,7 @@ def render_interactive_tactical_director(
         tokens.append({
             "id": f"home_{idx}", "team": "HOME", "name": p["name"].split()[-1], "full_name": p["name"],
             "role": role, "jersey": str(p.get("jersey") or idx + 1), "color": home_color,
-            "img": p.get("img") or svg_jersey_avatar(p["name"], home_color), "fb": svg_jersey_avatar(p["name"], home_color), "bx": x_pct, "by": y_pct,
+            "img": p.get("img") or svg_jersey_avatar(p["name"], home_color), "fb": svg_jersey_avatar(p["name"], home_color), "age": p.get("age", ""), "bx": x_pct, "by": y_pct,
         })
 
     if not single_team_mode:
@@ -1066,7 +1127,7 @@ def render_interactive_tactical_director(
             tokens.append({
                 "id": f"away_{idx}", "team": "AWAY", "name": p["name"].split()[-1], "full_name": p["name"],
                 "role": role, "jersey": str(p.get("jersey") or idx + 1), "color": away_color,
-                "img": p.get("img") or svg_jersey_avatar(p["name"], away_color), "fb": svg_jersey_avatar(p["name"], away_color), "bx": x_pct, "by": y_pct,
+                "img": p.get("img") or svg_jersey_avatar(p["name"], away_color), "fb": svg_jersey_avatar(p["name"], away_color), "age": p.get("age", ""), "bx": x_pct, "by": y_pct,
             })
 
     height_val = 320 if compact_mode else 460
@@ -1174,7 +1235,9 @@ def render_inline_squad_editor(
         for idx in range(max_p):
             curr_p = xi_list[idx]
             st.markdown(f"**Slot {idx+1}: {slots[idx][2]}**")
-            c1, c2, c3, c4 = st.columns([3, 2, 1, 1])
+            c0, c1, c2, c3, c4 = st.columns([1, 3, 2, 1, 1])
+            with c0:
+                st.markdown(img_tag(curr_p.get("img", ""), "editor-thumb", curr_p["name"], target_color), unsafe_allow_html=True)
             with c1:
                 p_n = st.text_input("Player Name", value=curr_p["name"], key=f"{key_prefix}_n_{edit_side}_{idx}")
             with c2:
@@ -1183,6 +1246,8 @@ def render_inline_squad_editor(
                 p_j = st.text_input("Jersey #", value=str(curr_p["jersey"]), key=f"{key_prefix}_j_{edit_side}_{idx}")
             with c4:
                 p_age = st.number_input("Age", min_value=15, max_value=45, value=int(curr_p.get("age", 24)), key=f"{key_prefix}_age_{edit_side}_{idx}")
+
+            p_up = st.file_uploader("📷 Player photo (optional)", type=["png", "jpg", "jpeg"], key=f"{key_prefix}_img_{edit_side}_{idx}")
 
             s1, s2, s3 = st.columns(3)
             with s1:
@@ -1194,7 +1259,10 @@ def render_inline_squad_editor(
 
             st.markdown("<hr style='margin:0.4rem 0;border-color:rgba(255,255,255,0.08);' />", unsafe_allow_html=True)
 
-            p_img = curr_p["img"] if p_n == curr_p["name"] else svg_jersey_avatar(p_n, target_color)
+            if p_up:
+                p_img = uploaded_file_to_data_uri(p_up)
+            else:
+                p_img = curr_p["img"] if p_n == curr_p["name"] else svg_jersey_avatar(p_n, target_color)
             updated_list.append({
                 **curr_p,
                 "name": p_n, "pos": p_p, "jersey": p_j, "age": p_age, "img": p_img,
