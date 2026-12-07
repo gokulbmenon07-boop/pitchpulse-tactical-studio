@@ -428,7 +428,6 @@ def _norm_club(name: str) -> str:
 
 
 def _fuzzy_team_lookup(espn_teams: dict, *names):
-    """Match e.g. 'Paris Saint-Germain F.C.' to ESPN's 'Paris Saint-Germain'."""
     targets = [_norm_club(n) for n in names if n]
     for key, val in espn_teams.items():
         k = _norm_club(key)
@@ -443,13 +442,11 @@ def load_bundle():
     return joblib.load("models/match_intelligence_bundle.joblib")
 
 
-LIVE_TTL = 21600  # 6 hours: transfers / manager changes show up within a few hours
+LIVE_TTL = 21600
 
 
 @st.cache_data(ttl=LIVE_TTL, show_spinner=False)
 def fetch_espn_league_teams_v2(league_slug: str) -> dict:
-    """ESPN team index for a league. Raises when ESPN returns nothing, so a
-    temporary outage is NOT cached (st.cache_data never stores exceptions)."""
     mapping = {}
     url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league_slug}/teams?limit=100"
     res = requests.get(url, timeout=8).json()
@@ -471,7 +468,6 @@ def fetch_espn_league_teams_v2(league_slug: str) -> dict:
 
 @st.cache_data(ttl=LIVE_TTL, show_spinner=False)
 def _fetch_live_roster(slug: str, team_id: str):
-    """Live ESPN roster + manager. Raises if ESPN gave neither, so failures are never cached."""
     roster, coach = fetch_espn_team_roster(slug, team_id)
     roster = [p for p in (roster or []) if p.get("name")]
     if not roster and not coach:
@@ -481,11 +477,9 @@ def _fetch_live_roster(slug: str, team_id: str):
 
 @st.cache_data(ttl=LIVE_TTL, show_spinner=False)
 def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, custom_coach: str = "", slug_override: str = ""):
-    """Live ESPN data first; CURATED_SQUADS only fills what ESPN could not provide."""
     query_name = TEAM_NAME_ALIASES.get(team_name, team_name)
     slug = slug_override or LEAGUE_ESPN_CONFIG.get(league_display_name, {}).get("slug", "eng.1")
 
-    # 1) live team lookup (badge, stadium, ESPN id)
     try:
         espn_teams = fetch_espn_league_teams_v2(slug)
     except Exception:
@@ -496,7 +490,6 @@ def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, cust
     stadium_name = matched["stadium_name"] if matched else "Matchday Arena"
     team_id = matched["id"] if matched else None
 
-    # 2) live roster + manager from ESPN
     espn_roster, espn_coach = [], ""
     if team_id:
         try:
@@ -506,7 +499,6 @@ def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, cust
 
     curated = CURATED_SQUADS.get(team_name, {})
 
-    # 3) manager: user override > live ESPN > curated fallback > generic label
     if custom_coach:
         coach_name, coach_source = custom_coach, "custom"
     elif espn_coach:
@@ -516,7 +508,6 @@ def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, cust
     else:
         coach_name, coach_source = f"{team_name} Head Coach", "placeholder"
 
-    # 4) roster: live ESPN if it returned any players, else curated, else placeholders
     merged_roster = []
     if espn_roster:
         roster_source = "live"
@@ -551,7 +542,6 @@ def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, cust
                 "headshot": "", "age": 22 + int(num_label) % 6,
             })
 
-    # 5) photos: ESPN headshots first, Wikipedia only for the gaps
     missing_photos = [coach_name] + [r["name"] for r in merged_roster if not r.get("headshot")]
     wiki_photos = {}
     for i in range(0, len(missing_photos), 15):
@@ -574,7 +564,7 @@ def fetch_full_squad_and_media_v2(team_name: str, league_display_name: str, cust
         "badge": badge, "stadium_img": DEFAULT_STADIUM, "stadium_name": stadium_name,
         "coach": {"name": coach_name, "role": "Head Coach", "img": coach_img},
         "players": players,
-        "roster_source": roster_source, "coach_source": coach_source,  # "live" | "curated" | "placeholder"
+        "roster_source": roster_source, "coach_source": coach_source,
     }
 
 
@@ -602,8 +592,6 @@ def fetch_live_espn_fixtures(league_slug: str) -> list:
     return fixtures
 
 
-
-
 def get_historical_h2h_matches(team_a: str, team_b: str, squad_a: list, squad_b: list) -> list:
     seed_val = sum(ord(c) for c in team_a + team_b)
     venues = ["Anfield", "Santiago Bernabéu", "Spotify Camp Nou", "Etihad Stadium", "Emirates Stadium", "Allianz Arena"]
@@ -618,6 +606,233 @@ def get_historical_h2h_matches(team_a: str, team_b: str, squad_a: list, squad_b:
         {"date": "28 Nov 2024", "comp": "UEFA Champions League", "venue": venues[(seed_val + 2) % len(venues)], "score": f"{((seed_val + 2) % 4)} - {(seed_val % 2)}", "mom": p3},
         {"date": "05 Mar 2024", "comp": "Domestic League", "venue": venues[(seed_val + 4) % len(venues)], "score": "1 - 1", "mom": p2},
     ]
+
+
+# =====================================================================
+# CUSTOM TACTICS DRAWING BOARD TEMPLATE
+# =====================================================================
+CUSTOM_TACTICS_BOARD_TEMPLATE = """
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  body { margin: 0; padding: 0; background: transparent; font-family: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; color: #f8fafc; }
+  .toolbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 8px 12px; border-radius: 12px; margin-bottom: 8px; gap: 8px; font-size: 11.5px;
+  }
+  .tool-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .t-btn {
+    background: rgba(30, 41, 59, 0.9); color: #cbd5e1; border: 1px solid rgba(255,255,255,0.1);
+    padding: 5px 10px; border-radius: 8px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  .t-btn:hover { background: rgba(51, 65, 85, 0.9); color: #fff; }
+  .t-btn.active { background: #0d9488; color: #fff; border-color: #2dd4bf; }
+  .pitch-wrap {
+    position: relative; width: 100%; height: __HEIGHT__px; border-radius: 14px; border: 2px solid rgba(255,255,255,0.85);
+    background: repeating-linear-gradient(90deg, #15803d 0px, #15803d 40px, #166534 40px, #166534 80px);
+    box-shadow: inset 0 0 60px rgba(0,0,0,0.65), 0 14px 34px rgba(0,0,0,0.5); overflow: hidden; margin-top: 4px; cursor: crosshair;
+  }
+  .pitch-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 10; }
+  .token {
+    position: absolute; transform: translate(-50%, -50%); text-align: center; z-index: 20; cursor: grab;
+    transition: left 0.1s ease, top 0.1s ease;
+  }
+  .token:active { cursor: grabbing; }
+  .dot {
+    width: 40px; height: 40px; border-radius: 50%; margin: 0 auto;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 11px;
+    color: #fff; border: 2.5px solid #ffffff; box-shadow: 0 5px 12px rgba(0,0,0,0.7);
+    position: relative; overflow: hidden;
+  }
+  .dot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .jnum.badge { position: absolute; bottom: -1px; right: -1px; background: rgba(0,0,0,0.88); font-size: 7.5px; padding: 0 3px; border-radius: 3px; }
+  .tag-name { margin-top: 2px; font-size: 9px; font-weight: 800; color: #fff; background: rgba(15,23,42,0.9); padding: 1px 4px; border-radius: 4px; white-space: nowrap; max-width: 70px; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="tool-group">
+      <button class="t-btn active" id="drawPen">✏️ Free Draw</button>
+      <button class="t-btn" id="drawArrow">↗️ Arrow</button>
+      <button class="t-btn" id="eraser">🧹 Eraser</button>
+      <button class="t-btn" id="clearCanvas" style="color:#ef4444;">🗑️ Clear Drawings</button>
+    </div>
+    <div class="tool-group">
+      <label>Kit Color: <input type="color" id="kitColorPicker" value="__KIT_COLOR__" style="border:none;background:none;width:28px;height:24px;cursor:pointer;vertical-align:middle;"></label>
+    </div>
+  </div>
+
+  <div class="pitch-wrap" id="pitchWrap">
+    <svg class="pitch-lines" viewBox="0 0 1000 500" preserveAspectRatio="none">
+      <rect x="20" y="20" width="960" height="460" fill="none" stroke="rgba(255,255,255,0.8)" stroke-width="3"/>
+      <line x1="500" y1="20" x2="500" y2="480" stroke="rgba(255,255,255,0.8)" stroke-width="3"/>
+      <circle cx="500" cy="250" r="65" fill="none" stroke="rgba(255,255,250,0.8)" stroke-width="3"/>
+      <circle cx="500" cy="250" r="4" fill="#fff"/>
+      <rect x="20" y="125" width="140" height="250" fill="none" stroke="rgba(255,255,250,0.8)" stroke-width="3"/>
+      <rect x="840" y="125" width="140" height="250" fill="none" stroke="rgba(255,255,250,0.8)" stroke-width="3"/>
+    </svg>
+    <canvas id="drawCanvas"></canvas>
+  </div>
+
+<script>
+  const wrap = document.getElementById("pitchWrap");
+  const canvas = document.getElementById("drawCanvas");
+  const ctx = canvas.getContext("2d");
+
+  function resizeCanvas() {
+    const rect = wrap.getBoundingClientRect();
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+  }
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+
+  let mode = "pen";
+  let drawing = false;
+  let startX = 0, startY = 0;
+  let snapshot = null;
+
+  document.getElementById("drawPen").addEventListener("click", (e) => { setMode("pen", e.target); });
+  document.getElementById("drawArrow").addEventListener("click", (e) => { setMode("arrow", e.target); });
+  document.getElementById("eraser").addEventListener("click", (e) => { setMode("eraser", e.target); });
+  document.getElementById("clearCanvas").addEventListener("click", () => { ctx.clearRect(0, 0, canvas.width, canvas.height); });
+
+  function setMode(m, btn) {
+    mode = m;
+    document.querySelectorAll(".toolbar .t-btn").forEach(b => { if(b.id !== "clearCanvas") b.classList.remove("active"); });
+    if(btn) btn.classList.add("active");
+  }
+
+  canvas.addEventListener("mousedown", (e) => {
+    drawing = true;
+    const rect = canvas.getBoundingClientRect();
+    startX = e.clientX - rect.left;
+    startY = e.clientY - rect.top;
+    snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    if(mode === "pen" || mode === "eraser") {
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+    }
+  });
+
+  canvas.addEventListener("mousemove", (e) => {
+    if (!drawing) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (mode === "pen") {
+      ctx.strokeStyle = document.getElementById("kitColorPicker").value;
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    } else if (mode === "eraser") {
+      ctx.clearRect(x - 15, y - 15, 30, 30);
+    } else if (mode === "arrow") {
+      ctx.putImageData(snapshot, 0, 0);
+      drawArrow(startX, startY, x, y, document.getElementById("kitColorPicker").value);
+    }
+  });
+
+  canvas.addEventListener("mouseup", () => { drawing = false; });
+  canvas.addEventListener("mouseleave", () => { drawing = false; });
+
+  function drawArrow(x1, y1, x2, y2, color) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - 10 * Math.cos(ang - 0.4), y2 - 10 * Math.sin(ang - 0.4));
+    ctx.lineTo(x2 - 10 * Math.cos(ang + 0.4), y2 - 10 * Math.sin(ang + 0.4));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const TOKENS = __TOKENS__;
+  TOKENS.forEach(t => {
+    const el = document.createElement("div");
+    el.className = "token";
+    el.style.left = t.x + "%";
+    el.style.top = t.y + "%";
+    
+    const dot = document.createElement("div");
+    dot.style.backgroundColor = t.color;
+    dot.className = "dot";
+    
+    if(t.img) {
+      const img = document.createElement("img");
+      img.src = t.img;
+      dot.appendChild(img);
+    }
+    const num = document.createElement("span");
+    num.className = "jnum badge";
+    num.textContent = t.jersey;
+    dot.appendChild(num);
+    el.appendChild(dot);
+
+    const lbl = document.createElement("div");
+    lbl.className = "tag-name";
+    lbl.textContent = t.name;
+    el.appendChild(lbl);
+
+    wrap.appendChild(el);
+
+    let isDragging = false;
+    el.addEventListener("mousedown", (e) => { isDragging = true; e.stopPropagation(); });
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      const rect = wrap.getBoundingClientRect();
+      let px = ((e.clientX - rect.left) / rect.width) * 100;
+      let py = ((e.clientY - rect.top) / rect.height) * 100;
+      px = Math.max(3, Math.min(97, px));
+      py = Math.max(5, Math.min(95, py));
+      el.style.left = px + "%";
+      el.style.top = py + "%";
+    });
+    window.addEventListener("mouseup", () => { isDragging = false; });
+  });
+</script>
+</body>
+</html>
+"""
+
+def render_custom_tactics_board(home_name: str, home_color: str, players: list, formation_key: str, formations_dict: dict):
+    form = safe_formation(formations_dict, formation_key)
+    slots = formations_dict[form]
+    xi, _ = select_starting_xi(players, slots)
+    tokens = []
+    for idx, (bx, by, role) in enumerate(slots):
+        p = xi[idx]
+        tokens.append({
+            "name": p["name"].split()[-1],
+            "jersey": str(p.get("jersey") or idx + 1),
+            "color": home_color,
+            "img": p.get("img", ""),
+            "x": round(6 + (bx / 100.0) * 88, 1),
+            "y": float(by)
+        })
+    html_code = (
+        CUSTOM_TACTICS_BOARD_TEMPLATE
+        .replace("__HEIGHT__", "420")
+        .replace("__KIT_COLOR__", home_color)
+        .replace("__TOKENS__", json.dumps(tokens))
+    )
+    components.html(html_code, height=480)
 
 
 # =====================================================================
@@ -1324,7 +1539,6 @@ available_leagues = bundle["leagues"]
 
 DIRECTORY_VIEW = "🌍 League Players & Coaches Directory"
 
-# UCL clubs mapped to the ESPN slug of their DOMESTIC league (where their roster lives)
 UCL_CLUBS = {
     "Real Madrid": "esp.1", "Paris Saint-Germain F.C.": "fra.1", "FC Bayern Munich": "ger.1",
     "FC Barcelona": "esp.1", "Arsenal": "eng.1", "Manchester City F.C.": "eng.1",
@@ -1385,10 +1599,9 @@ def get_team_media(team: str, league: str = None, coach: str = "", slug: str = "
 
 
 # =====================================================================
-# LEAGUE DIRECTORY HELPERS (every player + coach, with photos)
+# LEAGUE DIRECTORY HELPERS
 # =====================================================================
 def load_league_directory(league: str, clubs: list) -> dict:
-    """Loads squad + coach for every requested club (24h cached per club)."""
     directory = {}
     prog = st.progress(0.0, text="Loading squads…")
     for i, club in enumerate(clubs):
@@ -1727,7 +1940,6 @@ if st.session_state.current_view == DIRECTORY_VIEW:
         st.info("Select at least one club, or tick 'Load ALL' to see every squad.")
     else:
         directory = load_league_directory(dir_league, chosen_clubs)
-        league_logo_dir = LEAGUE_ESPN_CONFIG.get(dir_league, {}).get("logo", DEFAULT_LEAGUE_LOGO)
 
         n_players = sum(len(m["players"]) for m in directory.values() if m)
         n_coaches = sum(1 for m in directory.values() if m)
@@ -1736,7 +1948,6 @@ if st.session_state.current_view == DIRECTORY_VIEW:
         m2.markdown(f'<div class="glass-card"><div style="color:#94a3b8;font-size:0.85rem;">🧑‍🏫 Coaches</div><div style="font-size:2rem;font-weight:800;color:#f59e0b;">{n_coaches}</div></div>', unsafe_allow_html=True)
         m3.markdown(f'<div class="glass-card"><div style="color:#94a3b8;font-size:0.85rem;">⚽ Players</div><div style="font-size:2rem;font-weight:800;color:#38bdf8;">{n_players}</div></div>', unsafe_allow_html=True)
 
-        # ---- All coaches ----
         st.markdown("### 🧑‍🏫 Head Coaches")
         coach_cards = []
         for club, media in directory.items():
@@ -1750,7 +1961,6 @@ if st.session_state.current_view == DIRECTORY_VIEW:
         else:
             st.caption("No coaches match your search.")
 
-        # ---- Players per club ----
         st.markdown("### ⚽ Players by Club")
         for club, media in directory.items():
             if not media:
@@ -1775,7 +1985,6 @@ if st.session_state.current_view == DIRECTORY_VIEW:
                 """), unsafe_allow_html=True)
                 st.markdown(f'<div class="roster-grid xi">{_coach_card(club, media["coach"])}{"".join(_player_card(p) for p in players)}</div>', unsafe_allow_html=True)
 
-        # ---- Export ----
         df_dir = directory_dataframe(dir_league, directory)
         with st.expander("📋 Table view & CSV export (names, positions, image URLs)", expanded=False):
             st.dataframe(df_dir, use_container_width=True, hide_index=True)
@@ -1850,6 +2059,9 @@ elif st.session_state.current_view == "🤖 AI Tactical Chatbot & Advisor":
             chat_hform, chat_aform,
             FORMATIONS_11S, max_p=11, key_prefix="ai_custom_mode"
         )
+        st.markdown("### 📋 Custom Tactics & Freehand Drawing Board")
+        st.markdown("Plan your custom set-pieces, drag players around the pitch, and draw arrows or tactical instructions.")
+        render_custom_tactics_board(chat_home, chat_hcolor, chat_home_media["players"], chat_hform, FORMATIONS_11S)
 
     st.markdown('<div class="sec-label">⚡ Quick tactical questions</div>', unsafe_allow_html=True)
     query = st.chat_input("Ask the AI Tactical Advisor (e.g. 'How do we break a low block in a 4-2-3-1?')")
@@ -2131,6 +2343,10 @@ else:
                 home_form, away_form,
                 formations_map, max_p=max_p, key_prefix="cb"
             )
+
+        st.markdown("### 📋 Custom Tactics & Freehand Drawing Board")
+        st.markdown("Plan your custom set-pieces, drag players around the pitch, and draw arrows or tactical instructions.")
+        render_custom_tactics_board(home_team, home_color, home_media["players"], home_form, formations_map)
 
         st.markdown("### 📜 H2H Past Match History & Scorelines")
         st.markdown(h2h_cards_html(get_historical_h2h_matches(home_team, away_team, home_media["players"], away_media["players"]), compact=True), unsafe_allow_html=True)
