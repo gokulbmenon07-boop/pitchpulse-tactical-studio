@@ -144,15 +144,22 @@ def fetch_espn_team_roster(league_slug: str, team_id: str) -> tuple[list, str]:
     if not team_id:
         return roster, coach_name
     try:
-        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league_slug}/teams/{team_id}/roster"
+        # Query the main team endpoint with enable=roster,coach to get both players and current manager
+        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{league_slug}/teams/{team_id}?enable=roster,coach"
         res = requests.get(url, timeout=5).json()
+        team_data = res.get("team") or res
         
-        coaches = res.get("coach") or []
-        if coaches and isinstance(coaches, list):
-            first_c = coaches[0]
-            coach_name = f"{first_c.get('firstName', '')} {first_c.get('lastName', '')}".strip()
+        # Robust extraction across possible manager/coach data layouts in ESPN API
+        coaches = team_data.get("coach") or team_data.get("coaches") or team_data.get("manager") or []
+        if coaches:
+            if isinstance(coaches, list) and len(coaches) > 0:
+                first_c = coaches[0]
+                if isinstance(first_c, dict):
+                    coach_name = first_c.get("displayName") or first_c.get("name") or f"{first_c.get('firstName', '')} {first_c.get('lastName', '')}".strip()
+            elif isinstance(coaches, dict):
+                coach_name = coaches.get("displayName") or coaches.get("name") or f"{coaches.get('firstName', '')} {coaches.get('lastName', '')}".strip()
 
-        athletes = res.get("athletes") or []
+        athletes = team_data.get("athletes") or []
         for entry in athletes:
             items = entry.get("items") if isinstance(entry, dict) and "items" in entry else [entry]
             for item in items:
